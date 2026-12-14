@@ -1,0 +1,1 @@
+https://mon-app-ziedb-dev.apps.rm2.thpm.p1.openshiftapps.com/

@@ -1,0 +1,114 @@
+# Deploiement de mon-app sur un cluster OpenShift avec l'image quay.io/ziedb/mon-app:1.1
+#
+# Etapes :
+#   1. Se connecter au cluster :
+#        oc login --token=<token> --server=<api-url>
+#      (OpenShift Local / CRC : oc login -u kubeadmin https://api.crc.testing:6443)
+#   2. Creer le projet :
+#        oc new-project mon-app
+#   3. (Seulement si le depot quay.io/ziedb/mon-app est PRIVE) creer le secret de pull
+#      et le lier au service account :
+#        oc create secret docker-registry quay-pull-secret \
+#          --docker-server=quay.io \
+#          --docker-username=<utilisateur-ou-robot-quay> \
+#          --docker-password=<mot-de-passe-ou-token>
+#        oc secrets link default quay-pull-secret --for=pull
+#      (ou decommenter imagePullSecrets dans le Deployment ci-dessous)
+#      Si le depot est public, cette etape n'est pas necessaire.
+#   4. Deployer :
+#        oc apply -f openshift.yaml
+#   5. Suivre le deploiement et recuperer l'URL :
+#        oc rollout status deployment/mon-app
+#        oc get route mon-app -o jsonpath='https://{.spec.host}{"\n"}'
+#
+# Les taches sont stockees en memoire : on reste donc a 1 replica.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mon-app
+  labels:
+    app: mon-app
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mon-app
+  template:
+    metadata:
+      labels:
+        app: mon-app
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      # imagePullSecrets:
+      #   - name: quay-pull-secret
+      containers:
+        - name: mon-app
+          image: quay.io/ziedb/mon-app:1.1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: PORT
+              value: "3000"
+            - name: NODE_ENV
+              value: production
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /api/taches
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /api/taches
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mon-app
+  labels:
+    app: mon-app
+spec:
+  selector:
+    app: mon-app
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: mon-app
+  labels:
+    app: mon-app
+spec:
+  to:
+    kind: Service
+    name: mon-app
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
